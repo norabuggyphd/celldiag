@@ -52,11 +52,11 @@ Comparing 1C and pseudo-OCV capacity at each step separates resistance changes f
 
 | Cell | Cycle | Change | 1C capacity | Pseudo-OCV capacity | Classification |
 | --- | --- | --- | --- | --- | --- |
-| Cell2 | 5000 | +32 mΩ, persists | −6.2% | −1.4% | Resistance-only step |
+| Cell2 | 5000 | +32 mΩ, persists | −6.2% | −1.4% | Resistance step |
 | Cell2 | 7400 | +46 mΩ, recovers next test | −10.0% | −2.8% | Transient, likely test artifact |
 | Cell5 | 5000 | +63 mΩ, last test | −24.7% | −16.2% | Degradation event |
 
-At Cell2's step, the slow-rate capacity fell by its normal per-100-cycle amount while 1C capacity fell four times as much. The lithium and active material were still there but could not be delivered at 1C, which points to a resistance change, such as a tab or fixture contact, rather than an electrochemical loss. A re-fixtured retest or an EIS measurement would tell the two apart.
+At Cell2's step, the slow-rate capacity fell by about its normal per-100-cycle amount while 1C capacity fell four times as much. Most of the capacity was still there but could not be delivered at 1C, which points to a resistance change. The DVA results below add a second piece of evidence about its likely cause.
 
 ### Incremental capacity
 
@@ -70,7 +70,7 @@ The main charge peak (near 3.79 V) falls from about 5.3 to 1.4 to 1.6 Ah/V in ev
 - **window B (3.65 to 3.85 V):** −81 mAh, steadily throughout
 - **window C (3.85 to 4.20 V):** −10 mAh
 
-Early loss at the low-voltage start of charge is consistent with loss of lithium inventory (Dubarry and Ansean, 2022). Continued loss in window B after window A levels off suggests a second mode, such as loss of active material, takes over later. Confirming that needs half-cell reference curves or post-mortem data; see the next section.
+Early loss at the low-voltage start of charge is consistent with loss of lithium inventory (Dubarry and Ansean, 2022), which the DVA results below confirm as the dominant mode. Window B keeps losing capacity after window A levels off, alongside steadily growing cathode active material loss in the DVA fits.
 
 ### Cell-to-cell consistency at start of test
 
@@ -83,9 +83,28 @@ Early loss at the low-voltage start of charge is consistent with loss of lithium
 
 The robust z-score flags Cell8 (lowest capacity) and Cell7 (lowest peak height). With 8 cells the median absolute deviation is small, so these flags reflect 1 to 2% differences rather than defects. Cell7 went on to age the slowest of all cells.
 
-### Why DVA fitting is not used here (yet)
+### Degradation modes from DVA
 
-Fitting the pseudo-OCV curves with published graphite plus NMC811 or LiCoO2 half-cell curves gave 18 to 39 mV RMSE, fitted parameters pinned at their bounds, and physically implausible N/P ratios (0.2 to 0.7). These cells appear to use a blended cathode that neither reference curve represents, so the fitted LLI and LAM values would not be meaningful. The fitter itself is validated on synthetic data (above); applying it to these cells needs measured half-cell curves for their electrodes.
+![DVA fit and degradation modes](figures/oxford_dva.png)
+
+The DVA fit uses the electrode OCV model that [Birkl et al. (2017)](https://doi.org/10.1016/j.jpowsour.2016.12.011) parameterized on electrodes harvested from these same Kokam cells (graphite negative, LCO/NCO blend positive; Equation 1 and Table 5 of the paper, CC BY 4.0), in `ocp.birkl2017_pe` and `ocp.birkl2017_ne`. Each characterization point is fitted on the average of its pseudo-OCV charge and discharge, which cancels most of the hysteresis.
+
+| | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Last clean point (cycles) | 8200 | 7700 | 8100 | 5100 | 5000 | 5000 | 8100 | 8100 |
+| LLI | 24% | 24% | 23% | 21% | 27% | 21% | 20% | 23% |
+| LAM_PE | 14% | 15% | 14% | 10% | 25% | 11% | 13% | 15% |
+| LAM_NE | 0% | 0% | −1% | −2% | 9% | −1% | −3% | 0% |
+
+- **Fit quality:** median RMSE 11 mV (max 16 mV), and start-of-test N/P ratios of 1.04 to 1.06, which is physically reasonable. The remaining error sits around the graphite staging transitions and likely reflects the half cells being measured as coin cells at 30 °C while these pouch cells ran at 40 °C.
+- **Loss of lithium inventory dominates** and tracks the capacity fade. The two cells that reached end of life first (Cell4 and Cell6) lost lithium fastest, and Cell7, the slowest-aging cell, lost it slowest.
+- **Positive electrode active material loss** grows steadily to 10 to 15%. After about 4,000 cycles it alternates by about ±2% from one characterization to the next in every cell, so differences smaller than that should not be read into.
+- **Negative electrode active material loss** stays within about ±5% of zero, which is the method's resolution here. A few percent of LAM_NE would not be detected by this fit.
+- **Cell5's failure** at cycle 5000 shows a large jump in all three modes, including the only clear LAM_NE (9%).
+
+**Cross-check against the original analysis.** Birkl's thesis analyzed the same 8 cells with a Bayesian version of this method. It reports LLI tracking (and slightly exceeding) the capacity loss, cathode active material losses of about 13% in the cells that failed, and only a few percent of anode active material loss with a late onset. The results here agree on LLI and LAM_PE, and are consistent with a LAM_NE too small for this simpler fit to resolve.
+
+**Back to Cell2.** The thesis also reports that one cell's cathode active material loss rose above the others from about cycle 5000. Here, Cell2's LAM_PE jumps by 2.4 percentage points at cycle 5000 while Cell3's barely moves, at the same point as its resistance step. Electrode material losing electrical contact, for example through a degrading tab weld, would raise resistance and remove that material's capacity at the same time. That fits both observations better than a fixture problem alone, but only a teardown or a reference-electrode measurement could confirm it.
 
 ## Quick start
 
@@ -109,6 +128,7 @@ dva.degradation_modes(fresh, aged)                  # {'LLI': ..., 'LAM_PE': ...
 
 - **Data quality.** ICA and DVA need near-equilibrium data: C/20 or slower, controlled temperature, and fine voltage resolution. Faster data mixes kinetic effects into the curves.
 - **Reference curves.** The fit is only as good as the half-cell OCP curves. The defaults are published analytic fits for graphite and NMC811 (Chen et al., 2020). For other chemistries, use `ocp.tabulated_ocp` with measured half-cell data.
+- **Hysteresis and temperature.** Fitting the average of a slow charge and discharge reduces hysteresis effects. Reference curves measured at a different temperature from the cell data add a few mV of systematic error.
 - **Silicon anodes.** Si/graphite anodes show voltage hysteresis and a sloping silicon contribution, so a single graphite reference curve is not enough. Planned: separate lithiation and delithiation reference curves and a two-component anode model.
 - **Identifiability.** Some combinations of degradation modes produce similar curves. Report fit residuals, and confirm conclusions with post-mortem half cells where possible.
 
@@ -116,7 +136,8 @@ dva.degradation_modes(fresh, aged)                  # {'LLI': ..., 'LAM_PE': ...
 
 - M. Dubarry and D. Ansean, "Best practices for incremental capacity analysis," *Front. Energy Res.* 10:1023555 (2022).
 - A. Weng, J. B. Siegel and A. Stefanopoulou, "Differential voltage analysis for battery manufacturing process control," *Front. Energy Res.* 11:1087269 (2023).
-- C. R. Birkl et al., "Degradation diagnostics for lithium ion cells," *J. Power Sources* 341, 373 (2017).
+- C. R. Birkl et al., "Degradation diagnostics for lithium ion cells," *J. Power Sources* 341, 373 (2017). Source of the electrode OCV model parameters (CC BY 4.0).
+- C. R. Birkl, "Diagnosis and Prognosis of Degradation in Lithium-Ion Batteries," PhD thesis, University of Oxford (2017).
 - C.-H. Chen et al., "Development of experimental techniques for parameterization of multi-scale lithium-ion battery models," *J. Electrochem. Soc.* 167, 080534 (2020).
 
 ## License

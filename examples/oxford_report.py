@@ -1,8 +1,8 @@
 """Aging report for the Oxford Battery Degradation Dataset 1.
 
-Model-free analysis that does not depend on half-cell reference curves:
-capacity fade, IC peak tracking, effective resistance growth, and how
-consistent the 8 cells were at the start of test.
+Model-free analysis (capacity fade, IC peak tracking, effective resistance
+growth, start-of-test consistency) plus DVA degradation modes using the
+electrode OCV model that Birkl et al. (2017) parameterized on these cells.
 
     python examples/oxford_report.py           # committed subset
     python examples/oxford_report.py --full    # original file
@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from celldiag import features, ica, oxford, outliers
+from celldiag import dva, features, ica, ocp, oxford, outliers
 
 ROOT = Path(__file__).resolve().parents[1]
 FIG, RES = ROOT / "figures", ROOT / "results"
@@ -54,9 +54,9 @@ def find_events(df, dr_mohm=10.0, dcap_frac=0.03, ocv_frac=0.02):
     """Step changes between consecutive characterization points, classified by
     whether slow-rate capacity also dropped.
 
-    resistance-only step: 1C capacity and resistance jump but pseudo-OCV capacity
-        does not, so lithium and active material are still there; points to a
-        resistance change (contacts, tabs, fixture) rather than a capacity loss.
+    resistance step: 1C capacity and resistance jump but pseudo-OCV capacity
+        mostly does not, so most of the capacity is still accessible at a slow
+        rate; points to a resistance change (contacts, tab welds, fixture).
     degradation event: pseudo-OCV capacity drops too, so capacity was lost.
     transient: the next point returns near the previous level. Lost capacity
         does not come back, so this points to a test or measurement artifact.
@@ -75,7 +75,7 @@ def find_events(df, dr_mohm=10.0, dcap_frac=0.03, ocv_frac=0.02):
             if transient:
                 kind = "transient"
             else:
-                kind = "degradation event" if d_ocv > ocv_frac else "resistance-only step"
+                kind = "degradation event" if d_ocv > ocv_frac else "resistance step"
             rows.append({"cell": cell, "cycle": int(cur.cycle), "kind": kind,
                          "persists": "no (recovers)" if transient else ("last point" if k + 1 == len(g) else "yes"),
                          "d_r_eff_mohm": d_r, "d_cap_1c_pct": 100 * d_1c, "d_cap_ocv_pct": 100 * d_ocv})
@@ -139,6 +139,55 @@ def plot_ic_features(df):
     fig.savefig(FIG / "oxford_ic_features.png", dpi=150)
 
 
+def dva_table(data, flags):
+    """LLI, LAM_PE and LAM_NE at every clean characterization point.
+
+    Fits the average of the pseudo-OCV charge and discharge with the Birkl et
+    al. (2017) electrode curves; each fit starts from the previous point's result.
+    """
+    pe, ne = ocp.birkl2017_pe(), ocp.birkl2017_ne()
+    rows, fits = [], {}
+    for cell, cycles in data.items():
+        prev = None
+        for cycle in sorted(cycles):
+            if not (segment_ok(flags, cell, cycle, "OCVch") and segment_ok(flags, cell, cycle, "OCVdc")):
+                continue
+            ch, dc = (oxford.last_run(cycles[cycle][k]) for k in ("OCVch", "OCVdc"))
+            q, v = dva.average_charge_discharge(ch.q_mah / 1000, ch.v, dc.q_mah / 1000, dc.v)
+            q_max = q.max()
+            guesses = [(1.2 * q_max, 1.3 * q_max, 0.95, 0.02), (1.3 * q_max, 1.4 * q_max, 0.90, 0.01)]
+            if prev is not None:
+                guesses.insert(0, (prev.c_pos_ah, prev.c_neg_ah, prev.x0, max(prev.y0, 0.005)))
+            r = dva.fit_dva_multistart(q, v, guesses=guesses, u_pos=pe, u_neg=ne)
+            prev = r
+            fits[(cell, cycle)] = (q, v, r)
+            rows.append({"cell": cell, "cycle": cycle, **r.to_dict()})
+    out = pd.DataFrame(rows)
+    ref = out[out.cycle == 0].set_index("cell")
+    out["LLI"] = 1 - out.li_inventory_ah / out.cell.map(ref.li_inventory_ah)
+    out["LAM_PE"] = 1 - out.c_pos_ah / out.cell.map(ref.c_pos_ah)
+    out["LAM_NE"] = 1 - out.c_neg_ah / out.cell.map(ref.c_neg_ah)
+    return out, fits
+
+
+def plot_dva(dv, fits, cell="Cell1"):
+    pe, ne = ocp.birkl2017_pe(), ocp.birkl2017_ne()
+    fig, ax = plt.subplots(1, 3, figsize=(14, 4))
+    q, v, r = fits[(cell, 0)]
+    m = dva.full_cell_voltage(q, r.c_pos_ah, r.c_neg_ah, r.x0, r.y0, pe, ne)
+    ax[0].plot(1000 * q, v, color="0.2", lw=1.5, label="measured (charge/discharge average)")
+    ax[0].plot(1000 * q, m, "--", color="#d1495b", lw=1.2, label=f"model, RMSE {1000 * r.rmse_v:.0f} mV")
+    ax[0].set(xlabel="Capacity (mAh)", ylabel="Voltage (V)", title=f"{cell} start of test: electrode model fit")
+    ax[0].legend(frameon=False, fontsize=8, loc="lower right")
+    for mode, a, title in (("LLI", ax[1], "Loss of lithium inventory"), ("LAM_PE", ax[2], "Loss of active material")):
+        for c, g in dv.groupby("cell"):
+            a.plot(g.cycle, 100 * g[mode], ".-", ms=3, lw=1, label=c)
+        a.set(xlabel="Drive cycles", ylabel=f"{mode} (%)", title=title if mode == "LLI" else "Loss of positive electrode active material")
+    ax[1].legend(frameon=False, fontsize=8, ncol=2)
+    fig.tight_layout()
+    fig.savefig(FIG / "oxford_dva.png", dpi=150)
+
+
 def bol_consistency(df):
     bol = df[df.cycle == 0][["cell", "cap_1c_mah", "cap_ocv_mah", "r_eff_mohm", "B_peak_v", "B_peak_ah_per_v"]]
     return bol.reset_index(drop=True), outliers.flag_outliers(bol, id_col="cell")
@@ -162,6 +211,10 @@ def main():
     plot_ic_evolution(data, flags)
     plot_ic_features(df)
 
+    dv, fits = dva_table(data, flags)
+    dv.to_csv(RES / "oxford_dva.csv", index=False, float_format="%.5g")
+    plot_dva(dv, fits)
+
     bol, flagged = bol_consistency(df)
     print("Start-of-test consistency across 8 cells:")
     print(bol.round(4).to_string(index=False))
@@ -170,6 +223,11 @@ def main():
 
     print("\nStep-change events:")
     print(events.round(1).to_string(index=False))
+
+    print(f"\nDVA fits: median RMSE {1000 * dv.rmse_v.median():.1f} mV, max {1000 * dv.rmse_v.max():.1f} mV; "
+          f"start-of-test N/P {dv[dv.cycle == 0].np_ratio.min():.3f} to {dv[dv.cycle == 0].np_ratio.max():.3f}")
+    print("DVA at last clean point:")
+    print(dv.loc[dv.groupby("cell").cycle.idxmax(), ["cell", "cycle", "LLI", "LAM_PE", "LAM_NE", "np_ratio"]].round(3).to_string(index=False))
 
     print("\nEnd of test, per cell:")
     end = df.loc[df.groupby("cell").cycle.idxmax(), ["cell", "cycle", "retention_1c"]]

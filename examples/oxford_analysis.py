@@ -8,10 +8,9 @@ Characterization points flagged by oxford.quality_flags() are skipped
 (off-temperature tests and invalid temperature readings), and segments that
 hold two runs are trimmed to their last run.
 
-Note: these Kokam cells use a graphite anode with a lithium cobalt oxide based
-cathode, not NMC811. The default NMC811 reference curve will fit poorly; swap in
-a cathode half-cell curve with ocp.tabulated_ocp. A visibly poor fit with the
-wrong reference curve is itself a useful point to make in the write-up.
+DVA uses the electrode OCV curves that Birkl et al. (2017) parameterized on
+electrodes harvested from these Kokam cells (ocp.birkl2017_pe / birkl2017_ne),
+fitted to the average of the pseudo-OCV charge and discharge.
 """
 
 import argparse
@@ -20,7 +19,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from celldiag import dva, ica, oxford
+from celldiag import dva, ica, ocp, oxford
 
 ROOT = Path(__file__).resolve().parents[1]
 SEGMENT = "OCVch"
@@ -51,7 +50,9 @@ def main():
         axes[0].plot(vv, ic, color=c, label=f"cycle {cycle}")
         qq, dvdq = ica.differential_voltage(q, seg.v)
         axes[1].plot(qq, dvdq, color=c)
-        fits.append((cycle, dva.fit_dva(q, seg.v)))
+        dc = oxford.last_run(data[args.cell][cycle]["OCVdc"])
+        q_avg, v_avg = dva.average_charge_discharge(q, seg.v, dc.q_mah / 1000, dc.v)
+        fits.append((cycle, dva.fit_dva_multistart(q_avg, v_avg, u_pos=ocp.birkl2017_pe(), u_neg=ocp.birkl2017_ne())))
     axes[0].set(xlabel="Voltage (V)", ylabel="dQ/dV (Ah/V)", title=f"{args.cell}: incremental capacity (pseudo-OCV charge)")
     axes[0].legend(frameon=False, fontsize=8)
     axes[1].set(xlabel="Capacity (Ah)", ylabel="dV/dQ (V/Ah)", title="Differential voltage", ylim=(0, 5))

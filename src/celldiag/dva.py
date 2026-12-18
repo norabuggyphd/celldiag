@@ -94,3 +94,33 @@ def degradation_modes(ref, aged):
         "LAM_PE": 1 - aged.c_pos_ah / ref.c_pos_ah,
         "LAM_NE": 1 - aged.c_neg_ah / ref.c_neg_ah,
     }
+
+
+def average_charge_discharge(q_ch_ah, v_ch, q_dc_ah, v_dc, n=800):
+    """Average a slow charge and discharge onto one curve to cancel most of the
+    OCV hysteresis and the small overpotential at the slow rate.
+
+    q_ch_ah: charge capacity from empty (increasing). q_dc_ah: discharge capacity
+    passed from full (positive or negative sign). Returns (q_ah, v) on a common
+    grid, with Q measured from the empty state.
+    """
+    q_ch = np.abs(np.asarray(q_ch_ah, float))
+    q_dc = np.abs(np.asarray(q_dc_ah, float))
+    q_dc_from_empty = q_dc.max() - q_dc
+    q_max = min(q_ch.max(), q_dc.max())
+    grid = np.linspace(0, q_max, n)
+    v_c = np.interp(grid, q_ch, np.asarray(v_ch, float))
+    order = np.argsort(q_dc_from_empty)
+    v_d = np.interp(grid, q_dc_from_empty[order], np.asarray(v_dc, float)[order])
+    return grid, 0.5 * (v_c + v_d)
+
+
+def fit_dva_multistart(q_ah, v, guesses=None, **kwargs):
+    """Run fit_dva from several starting points and keep the lowest-RMSE fit."""
+    q_max = float(np.max(q_ah))
+    guesses = guesses or [
+        (1.2 * q_max, 1.3 * q_max, 0.95, 0.02),
+        (1.3 * q_max, 1.4 * q_max, 0.90, 0.01),
+        (1.5 * q_max, 1.1 * q_max, 0.90, 0.05),
+    ]
+    return min((fit_dva(q_ah, v, guess=g, **kwargs) for g in guesses), key=lambda r: r.rmse_v)
