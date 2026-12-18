@@ -1,5 +1,7 @@
 # celldiag
 
+[![tests](https://github.com/norabuggyphd/celldiag/actions/workflows/tests.yml/badge.svg)](https://github.com/norabuggyphd/celldiag/actions/workflows/tests.yml)
+
 Diagnostics for lithium-ion cell test data: cycle metrics, incremental capacity and differential voltage analysis, degradation-mode fitting, and batch outlier detection.
 
 The goal is to go from raw cycler exports to an evidence-backed statement about *why* a cell lost capacity (loss of lithium inventory vs. loss of active material on either electrode) and *which* cells in a batch do not match the rest.
@@ -14,6 +16,7 @@ The goal is to go from raw cycler exports to an evidence-backed statement about 
 | `dva` | Fit a slow full-cell curve with two half-cell curves to get electrode capacities, lithium inventory, N/P ratio, and LLI / LAM_PE / LAM_NE |
 | `outliers` | Robust (median/MAD) z-scores to flag cells that drift from their batch |
 | `synthetic` | Cells with known degradation, to check the analysis before trusting it |
+| `features` | Model-free aging features: IC peaks and capacity by voltage window, effective resistance |
 | `oxford` | Loader and data quality checks for the Oxford Battery Degradation Dataset 1 |
 
 ## Validation on synthetic cells
@@ -28,11 +31,61 @@ The DVA fit recovers the imposed losses to within 0.1 percentage point with 0.5 
 
 ## Results on public data
 
-The repo includes a compact copy of the [Oxford Battery Degradation Dataset 1](https://ora.ox.ac.uk/objects/uuid:03ba4b01-cfed-46d3-9b1a-7d4a7bdf6fac): 8 Kokam 740 mAh pouch cells aged at 40 °C, with 1C and pseudo-OCV characterization every 100 cycles. See [`data/README.md`](data/README.md) for details, license and citation.
+The repo includes a compact copy of the [Oxford Battery Degradation Dataset 1](https://ora.ox.ac.uk/objects/uuid:03ba4b01-cfed-46d3-9b1a-7d4a7bdf6fac): 8 Kokam 740 mAh pouch cells cycled at 40 °C with a drive-cycle profile, with 1C and pseudo-OCV (40 mA) characterization every 100 cycles. See [`data/README.md`](data/README.md) for details, license and citation. Reproduce everything below with `python examples/oxford_report.py`.
 
-Loading it surfaced three data quality problems that `celldiag.oxford.quality_flags()` now detects: a failed thermocouple (Cell1, cycle 1600), pseudo-OCV tests run near 22 °C instead of 40 °C (all cells, cycles 3500 and 3700), and segments holding two runs with a reset capacity counter (Cell1, cycles 3200 and 4500). The published readme also gives time in seconds, but the values are MATLAB datenums in days.
+### Data quality first
 
-*Analysis in progress: the default NMC811 cathode reference fits these lithium cobalt oxide based cells poorly (about 35 mV RMSE), so a matching cathode half-cell curve is the next step.*
+Loading the data surfaced problems that `celldiag.oxford.quality_flags()` now detects and the tests check:
+
+- a failed thermocouple reading 0.52 °C (Cell1, cycle 1600)
+- pseudo-OCV tests run near 22 °C instead of 40 °C (all cells, cycles 3500 and 3700), which shifts OCV curves, so these points are excluded from OCV-based trends
+- segments holding two runs about 6 days apart with a reset capacity counter (Cell1, cycles 3200 and 4500)
+- time stored as MATLAB datenums in days, although the dataset readme says seconds
+
+### Capacity fade and resistance growth
+
+![Capacity fade and resistance](figures/oxford_fade_resistance.png)
+
+Five cells that ran past 7,700 cycles kept 74 to 80% of their initial 1C capacity. Effective resistance, taken from the voltage gap between the 1C and pseudo-OCV curves at half capacity, rose from about 48 mΩ to 84 to 90 mΩ over the same span and tracked closely across cells.
+
+Comparing 1C and pseudo-OCV capacity at each step separates resistance changes from capacity loss (`find_events` in the report script):
+
+| Cell | Cycle | Change | 1C capacity | Pseudo-OCV capacity | Classification |
+| --- | --- | --- | --- | --- | --- |
+| Cell2 | 5000 | +32 mΩ, persists | −6.2% | −1.4% | Resistance-only step |
+| Cell2 | 7400 | +46 mΩ, recovers next test | −10.0% | −2.8% | Transient, likely test artifact |
+| Cell5 | 5000 | +63 mΩ, last test | −24.7% | −16.2% | Degradation event |
+
+At Cell2's step, the slow-rate capacity fell by its normal per-100-cycle amount while 1C capacity fell four times as much. The lithium and active material were still there but could not be delivered at 1C, which points to a resistance change, such as a tab or fixture contact, rather than an electrochemical loss. A re-fixtured retest or an EIS measurement would tell the two apart.
+
+### Incremental capacity
+
+![IC evolution](figures/oxford_ic_evolution.png)
+
+![IC features](figures/oxford_ic_features.png)
+
+The main charge peak (near 3.79 V) falls from about 5.3 to 1.4 to 1.6 Ah/V in every cell and splits into two features near 3.70 and 3.76 V. Splitting Cell1's charge capacity by voltage window shows where the 171 mAh it lost went:
+
+- **window A (3.45 to 3.65 V):** −60 mAh, almost all of it in the first 5,000 cycles, then level
+- **window B (3.65 to 3.85 V):** −81 mAh, steadily throughout
+- **window C (3.85 to 4.20 V):** −10 mAh
+
+Early loss at the low-voltage start of charge is consistent with loss of lithium inventory (Dubarry and Ansean, 2022). Continued loss in window B after window A levels off suggests a second mode, such as loss of active material, takes over later. Confirming that needs half-cell reference curves or post-mortem data; see the next section.
+
+### Cell-to-cell consistency at start of test
+
+| Metric | Range across 8 cells | Spread |
+| --- | --- | --- |
+| 1C discharge capacity | 727.5 to 739.1 mAh | 1.6% |
+| Pseudo-OCV discharge capacity | 727.0 to 739.8 mAh | 1.8% |
+| Effective resistance | 46.5 to 49.7 mΩ | 6.6% |
+| Main IC peak height | 5.07 to 5.36 Ah/V | 5.4% |
+
+The robust z-score flags Cell8 (lowest capacity) and Cell7 (lowest peak height). With 8 cells the median absolute deviation is small, so these flags reflect 1 to 2% differences rather than defects. Cell7 went on to age the slowest of all cells.
+
+### Why DVA fitting is not used here (yet)
+
+Fitting the pseudo-OCV curves with published graphite plus NMC811 or LiCoO2 half-cell curves gave 18 to 39 mV RMSE, fitted parameters pinned at their bounds, and physically implausible N/P ratios (0.2 to 0.7). These cells appear to use a blended cathode that neither reference curve represents, so the fitted LLI and LAM values would not be meaningful. The fitter itself is validated on synthetic data (above); applying it to these cells needs measured half-cell curves for their electrodes.
 
 ## Quick start
 
@@ -40,7 +93,7 @@ Loading it surfaced three data quality problems that `celldiag.oxford.quality_fl
 pip install -e ".[dev]"
 pytest                                   # full-file tests skip unless data/raw/ has the .mat file
 python examples/synthetic_demo.py
-python examples/oxford_analysis.py --cell Cell1
+python examples/oxford_report.py
 ```
 
 ```python

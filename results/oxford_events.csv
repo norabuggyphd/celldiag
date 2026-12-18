@@ -1,0 +1,5 @@
+cell,cycle,kind,persists,d_r_eff_mohm,d_cap_1c_pct,d_cap_ocv_pct
+Cell2,5000,resistance-only step,yes,31.9,6.231,1.365
+Cell2,7400,transient,no (recovers),45.95,9.995,2.752
+Cell2,7700,resistance-only step,last point,16.37,2.456,0.732
+Cell5,5000,degradation event,last point,62.76,24.65,16.22
