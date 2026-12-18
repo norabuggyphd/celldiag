@@ -6,6 +6,8 @@ Diagnostics for lithium-ion cell test data: cycle metrics, incremental capacity 
 
 The goal is to go from raw cycler exports to an evidence-backed statement about *why* a cell lost capacity (loss of lithium inventory vs. loss of active material on either electrode) and *which* cells in a batch do not match the rest.
 
+**New here?** Start with the [walkthrough notebook](notebooks/oxford_cell_walkthrough.ipynb), which takes one cell from raw data to degradation modes. It renders on GitHub with all outputs, so you can read it without running anything.
+
 ## What it does
 
 | Module | Purpose |
@@ -113,6 +115,7 @@ pip install -e ".[dev]"
 pytest                                   # full-file tests skip unless data/raw/ has the .mat file
 python examples/synthetic_demo.py
 python examples/oxford_report.py
+jupyter notebook notebooks/oxford_cell_walkthrough.ipynb   # needs: pip install jupyter
 ```
 
 ```python
