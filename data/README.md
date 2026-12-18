@@ -6,8 +6,13 @@
 | --- | --- | --- |
 | `oxford_subset.npz` | yes | Every cell, characterization point and segment of the Oxford dataset, each curve downsampled to at most 1,000 evenly spaced points |
 | `raw/Oxford_Battery_Degradation_Dataset_1.mat` | no (266 MB) | The original file; get it with `scripts/fetch_full_dataset.py` |
+| `raw/calce/*.zip` | no | CALCE INR 18650-20R low-current OCV tests; get them with `scripts/fetch_calce.py` |
 
 The subset is enough to run every example and test. Rebuild it from the full file with `python scripts/build_subset.py`.
+
+## CALCE INR 18650-20R low-current OCV tests
+
+Not included (no redistribution license on the source page). `python scripts/fetch_calce.py` downloads the three zip files (Sample 1 at 0, 25 and 45 °C) into `raw/calce/`, or prints the links if your network blocks the site. See `src/celldiag/calce.py` for the format details and known issues. Cite F. Zheng et al., *Applied Energy* 183, 513 (2016).
 
 ## Oxford Battery Degradation Dataset 1
 

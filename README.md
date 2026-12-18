@@ -12,13 +12,14 @@ The goal is to go from raw cycler exports to an evidence-backed statement about 
 
 | Module | Purpose |
 | --- | --- |
-| `io` | Load Arbin and Neware exports into one standard table |
+| `io` | Load Arbin, Neware and generic time/voltage/current exports (CSV, Excel, zipped) into one standard table |
 | `metrics` | Per-cycle capacity, energy, Coulombic and energy efficiency, pulse DCIR |
 | `ica` | dQ/dV and dV/dQ with two derivative methods, IC peak finding |
 | `dva` | Fit a slow full-cell curve with two half-cell curves to get electrode capacities, lithium inventory, N/P ratio, and LLI / LAM_PE / LAM_NE |
 | `outliers` | Robust (median/MAD) z-scores to flag cells that drift from their batch |
 | `synthetic` | Cells with known degradation, to check the analysis before trusting it |
 | `features` | Model-free aging features: IC peaks and capacity by voltage window, effective resistance |
+| `calce` | Loader and data quality checks for the CALCE INR 18650-20R low-current OCV tests |
 | `oxford` | Loader and data quality checks for the Oxford Battery Degradation Dataset 1 |
 
 ## Validation on synthetic cells
@@ -108,6 +109,35 @@ The DVA fit uses the electrode OCV model that [Birkl et al. (2017)](https://doi.
 
 **Back to Cell2.** The thesis also reports that one cell's cathode active material loss rose above the others from about cycle 5000. Here, Cell2's LAM_PE jumps by 2.4 percentage points at cycle 5000 while Cell3's barely moves, at the same point as its resistance step. Electrode material losing electrical contact, for example through a degrading tab weld, would raise resistance and remove that material's capacity at the same time. That fits both observations better than a fixture problem alone, but only a teardown or a reference-electrode measurement could confirm it.
 
+## A second dataset: CALCE NMC 18650 at three temperatures
+
+The same tools run on a different cell: the CALCE low-current OCV tests of a Samsung INR 18650-20R (2.0 Ah, NMC/graphite, cylindrical) at 0, 25 and 45 °C. Each test discharges at C/20 (0.1 A) from full to 2.5 V, then charges at C/20. Reproduce with `python scripts/fetch_calce.py` then `python examples/calce_temperature.py`.
+
+The data comes from [CALCE](https://calce.umd.edu/battery-data) (cite Zheng et al., *Applied Energy* 183, 513 (2016)). The page gives no license for redistribution, so the files are not in this repository; the download script fetches them, and the tests that need them skip when they are missing.
+
+![CALCE temperature comparison](figures/calce_temperature.png)
+
+**Loading.** The three files come from two different cyclers: an Arbin Excel export split across two sheets (0 °C), and another tester's export with only time, mV and mA (25 and 45 °C, one of them without a step column). `io.read_arbin` and `io.read_table` load both into the same table, inferring steps from the current where needed and integrating capacity per step.
+
+**Data quality.**
+
+- The final C/20 charge at 25 and 45 °C stops at 4.13 to 4.15 V after about 19.5 h, apparently on a time limit, so only the 0 °C charge is complete. `calce.slow_curves()` flags this, and the tests check it.
+- The 25 and 45 °C files record whole mV and mA, so dQ/dV needs a wider smoothing window (61 points on a 2 mV grid) than the Oxford data.
+- The 0 and 45 °C voltages carry a small oscillation (about 0.4 mV RMS, period about 55 to 60 minutes) that shows up as evenly spaced ripples in the 0 °C IC curve. An hourly cycle like this is typical of temperature chamber control, but the files have no temperature log to confirm it.
+
+**Results.**
+
+| Temperature | Test date | C/20 discharge | Main IC peak | Lower IC peak |
+| --- | --- | --- | --- | --- |
+| 0 °C | 2016-02-24 | 1.88 Ah | 3.574 V, 6.2 Ah/V | merged into a shoulder |
+| 25 °C | 2015-11-05 | 2.16 Ah | 3.588 V, 7.1 Ah/V | 3.432 V, 3.0 Ah/V |
+| 45 °C | 2015-11-21 | 2.02 Ah | 3.594 V, 6.4 Ah/V | 3.426 V, 3.0 Ah/V |
+
+- At 0 °C the main discharge peak sits 14 to 20 mV lower and the lower peak flattens into a shoulder, consistent with slower kinetics in the cold.
+- At 0 °C the main IC peak is at 3.648 V on charge and 3.574 V on discharge, 74 mV apart. Curves at different temperatures, or from different cells, should be compared in the same direction.
+- The 0 °C charge passes 2.05 Ah after a 1.88 Ah discharge: the cold discharge reaches 2.5 V while capacity remains. So the charge and discharge do not cover the same window and cannot be averaged into one OCV curve the way the Oxford data can.
+- Capacity ranks 25 °C > 45 °C > 0 °C. A cell normally delivers at least as much at 45 °C as at 25 °C at C/20, and this order follows the test dates rather than temperature, so aging between tests is likely mixed into the comparison. A temperature study would randomize or repeat the test order.
+
 ## Quick start
 
 ```bash
@@ -137,6 +167,7 @@ dva.degradation_modes(fresh, aged)                  # {'LLI': ..., 'LAM_PE': ...
 
 ## References
 
+- F. Zheng, Y. Xing, J. Jiang, B. Sun, J. Kim and M. Pecht, "Influence of different open circuit voltage tests on state of charge online estimation for lithium-ion batteries," *Applied Energy* 183, 513 (2016). Source of the CALCE data.
 - M. Dubarry and D. Ansean, "Best practices for incremental capacity analysis," *Front. Energy Res.* 10:1023555 (2022).
 - A. Weng, J. B. Siegel and A. Stefanopoulou, "Differential voltage analysis for battery manufacturing process control," *Front. Energy Res.* 11:1087269 (2023).
 - C. R. Birkl et al., "Degradation diagnostics for lithium ion cells," *J. Power Sources* 341, 373 (2017). Source of the electrode OCV model parameters (CC BY 4.0).

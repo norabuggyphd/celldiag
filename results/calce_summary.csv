@@ -1,0 +1,4 @@
+temp_c,test_date,discharge_ah,charge_ah,charge_complete,main_peak_v,main_peak_ah_per_v,low_peak_v,low_peak_ah_per_v,ripple_period_min,ripple_rms_mv
+0,2016-02-24,1.882,2.052,True,3.574,6.175,,,54.55,0.3757
+25,2015-11-05,2.157,1.926,False,3.588,7.104,3.432,3.036,1.285,0.3519
+45,2015-11-21,2.022,1.952,False,3.594,6.39,3.426,3.029,60,0.3651
